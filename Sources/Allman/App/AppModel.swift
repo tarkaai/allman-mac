@@ -309,15 +309,29 @@ final class AppModel {
 
     // MARK: Accounts: add / sign out
 
+    /// Another account here uses a proxy, so adding one without a proxy is worth
+    /// a moment's thought: this sign-in and the account's traffic go direct.
+    private func confirmAddWithoutProxy(proxied: [String]) -> Bool {
+        let names = proxied.map { "@\($0)" }.joined(separator: ", ")
+        let alert = NSAlert()
+        alert.messageText = "Add this account without a proxy?"
+        alert.informativeText = "\(names) \(proxied.count == 1 ? "uses" : "use") a proxy. The new account will sign in and connect directly. "
+            + "To give it a proxy, use Settings → Accounts → Options…. To sign back in to an existing account, use its Sign In button instead."
+        alert.addButton(withTitle: "Sign In Without Proxy")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     /// `allman login` with no account: the browser sign-in creates a new store
     /// directory, and bootstrap picks it up. Existing accounts keep syncing.
+    /// The new account's proxy choice is always explicit (see AddAccountLogin).
     func addAccount(proxy: String? = nil, captureSalesNav: Bool = true) {
         guard loginProc == nil else { return }
         guard let bin = AllmanBinary.resolve() else { idleEngine.markNeedsLogin(reason: nil); return }
+        let proxied = AddAccountLogin.proxiedSlugs(in: accounts)
+        let args = AddAccountLogin.arguments(proxy: proxy, captureSalesNav: captureSalesNav, storeHasProxiedAccount: !proxied.isEmpty)
+        if args.contains("--no-proxy"), !Self.quiet, !confirmAddWithoutProxy(proxied: proxied) { return }
         isAddingAccount = true
-        var args = ["login"]
-        if let proxy, !proxy.trimmingCharacters(in: .whitespaces).isEmpty { args += ["--proxy", proxy.trimmingCharacters(in: .whitespaces)] }
-        if !captureSalesNav { args.append("--no-salesnav") }
         let proc = AllmanProcess(binary: bin, arguments: args, storeURL: storeURL, account: nil)
         loginProc = proc
         let before = Set(sessions.map(\.id))

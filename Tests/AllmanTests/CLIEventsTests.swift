@@ -83,4 +83,31 @@ final class CLIEventsTests: XCTestCase {
         XCTAssertNil(AllmanError(command: "sync", exitCode: 1, stderr: "HTTP 502 from LinkedIn").proxyProblem)
         XCTAssertTrue(AllmanError(command: "sync", exitCode: 1, stderr: "HTTP 502 from LinkedIn").isTransient)
     }
+
+    func testAddAccountAlwaysStatesTheProxyChoiceWhenTheStoreHasAProxy() {
+        // No proxied account: unchanged, and valid for CLIs older than 0.8.0.
+        XCTAssertEqual(AddAccountLogin.arguments(proxy: nil, captureSalesNav: true, storeHasProxiedAccount: false), ["login"])
+        XCTAssertEqual(AddAccountLogin.arguments(proxy: "  ", captureSalesNav: false, storeHasProxiedAccount: false), ["login", "--no-salesnav"])
+        // A proxied account exists: never a bare login.
+        XCTAssertEqual(AddAccountLogin.arguments(proxy: nil, captureSalesNav: true, storeHasProxiedAccount: true), ["login", "--no-proxy"])
+        XCTAssertEqual(AddAccountLogin.arguments(proxy: " proxy.example:8080 ", captureSalesNav: false, storeHasProxiedAccount: true),
+                       ["login", "--proxy", "proxy.example:8080", "--no-salesnav"])
+    }
+
+    func testProxiedSlugsReadsAccountConfig() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("allman-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func account(_ id: String, slug: String, config: String?) throws -> Account {
+            let dir = root.appendingPathComponent(id)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try #"{"urn":"urn:li:fsd_profile:\#(id)","profileSlug":"\#(slug)","name":null,"headline":null,"profileUrl":null,"imageUrl":null,"userType":null,"networkSize":null,"status":"authenticated","lastSyncAt":null}"#
+                .write(to: dir.appendingPathComponent("AUTH.json"), atomically: true, encoding: .utf8)
+            try config?.write(to: dir.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+            return try XCTUnwrap(StoreReader(storeURL: root).discoverAccounts().first { $0.profileId == id })
+        }
+        let proxied = try account("ACoAAPROXIED", slug: "casey-example", config: #"{"proxy":{"host":"proxy.example","port":8080}}"#)
+        let direct = try account("ACoAADIRECT", slug: "aj-sample", config: #"{"rateLimits":{}}"#)
+        let bare = try account("ACoAABARE", slug: "sam-example", config: nil)
+        XCTAssertEqual(AddAccountLogin.proxiedSlugs(in: [proxied, direct, bare]), ["casey-example"])
+    }
 }

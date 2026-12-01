@@ -9,13 +9,20 @@
 import Foundation
 
 enum AddAccountLogin {
-    /// Slugs of the accounts whose `config.json` carries a proxy.
-    static func proxiedSlugs(in accounts: [Account]) -> [String] {
-        accounts.filter { account in
-            guard let data = try? Data(contentsOf: account.dir.appendingPathComponent("config.json")),
-                  let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-            return config["proxy"] is [String: Any]
-        }.map(\.slug)
+    /// The proxy saved for each profile directory in the store, keyed by
+    /// profile id. Scans the directories themselves, as the CLI does, so an
+    /// account the app cannot otherwise read still counts.
+    static func savedProxies(in storeURL: URL) -> [String: String] {
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(at: storeURL, includingPropertiesForKeys: [.isSymbolicLinkKey], options: [.skipsHiddenFiles]) else { return [:] }
+        var proxies: [String: String] = [:]
+        for url in entries where (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true {
+            guard let data = try? Data(contentsOf: url.appendingPathComponent("config.json")),
+                  let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let proxy = config["proxy"] as? [String: Any], let host = proxy["host"] as? String else { continue }
+            proxies[url.lastPathComponent] = (proxy["port"] as? Int).map { "\(host):\($0)" } ?? host
+        }
+        return proxies
     }
 
     /// Arguments for the login. `--no-proxy` is sent only when the store has a

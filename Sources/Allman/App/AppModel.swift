@@ -311,15 +311,20 @@ final class AppModel {
 
     /// Another account here uses a proxy, so adding one without a proxy is worth
     /// a moment's thought: this sign-in and the account's traffic go direct.
-    private func confirmAddWithoutProxy(proxied: [String]) -> Bool {
-        let names = proxied.map { "@\($0)" }.joined(separator: ", ")
+    private func confirmAddWithoutProxy(proxied names: [String]) -> Bool {
         let alert = NSAlert()
         alert.messageText = "Add this account without a proxy?"
-        alert.informativeText = "\(names) \(proxied.count == 1 ? "uses" : "use") a proxy. The new account will sign in and connect directly. "
-            + "To give it a proxy, use Settings → Accounts → Options…. To sign back in to an existing account, use its Sign In button instead."
+        alert.informativeText = "\(names.joined(separator: ", ")) \(names.count == 1 ? "uses" : "use") a proxy. The new account will sign in and connect directly. "
+            + "To give it a proxy, use Settings → Accounts → Options….\n\n"
+            + "Don't use this to sign back in to an account that has a proxy: it would sign in directly and remove that proxy. Use the account's Sign In button instead."
         alert.addButton(withTitle: "Sign In Without Proxy")
         alert.addButton(withTitle: "Cancel")
+        activate()
         return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private func displayName(forProfileId id: String) -> String {
+        sessions.first { $0.id == id }.map { "@\($0.slug)" } ?? id
     }
 
     /// `allman login` with no account: the browser sign-in creates a new store
@@ -328,9 +333,10 @@ final class AppModel {
     func addAccount(proxy: String? = nil, captureSalesNav: Bool = true) {
         guard loginProc == nil else { return }
         guard let bin = AllmanBinary.resolve() else { idleEngine.markNeedsLogin(reason: nil); return }
-        let proxied = AddAccountLogin.proxiedSlugs(in: accounts)
-        let args = AddAccountLogin.arguments(proxy: proxy, captureSalesNav: captureSalesNav, storeHasProxiedAccount: !proxied.isEmpty)
-        if args.contains("--no-proxy"), !Self.quiet, !confirmAddWithoutProxy(proxied: proxied) { return }
+        let proxiesBefore = AddAccountLogin.savedProxies(in: storeURL)
+        let args = AddAccountLogin.arguments(proxy: proxy, captureSalesNav: captureSalesNav, storeHasProxiedAccount: !proxiesBefore.isEmpty)
+        let withoutProxy = args.contains("--no-proxy")
+        if withoutProxy, !Self.quiet, !confirmAddWithoutProxy(proxied: proxiesBefore.keys.map(displayName(forProfileId:)).sorted()) { return }
         isAddingAccount = true
         let proc = AllmanProcess(binary: bin, arguments: args, storeURL: storeURL, account: nil)
         loginProc = proc
@@ -342,6 +348,15 @@ final class AppModel {
                 self.isAddingAccount = false
                 if code == 0 {
                     await self.bootstrap()
+                    // `--no-proxy` clears the saved proxy of whoever signed in. If that
+                    // was an existing proxied account, say so: it now connects directly.
+                    if withoutProxy {
+                        let after = AddAccountLogin.savedProxies(in: self.storeURL)
+                        for (id, proxy) in proxiesBefore.sorted(by: { $0.key < $1.key }) where after[id] == nil {
+                            self.engine.logExternal(ActivityItem(.warning, "\(self.displayName(forProfileId: id)) no longer uses its proxy",
+                                                                 detail: "It was signed in through Add Account without one. To restore \(proxy), run allman login --account … --proxy …"))
+                        }
+                    }
                     if let added = self.sessions.first(where: { !before.contains($0.id) }) {
                         self.select(accountId: added.id)
                         self.engine.logExternal(ActivityItem(.auth, "Added @\(added.slug)"))

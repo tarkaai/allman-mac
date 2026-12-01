@@ -94,20 +94,19 @@ final class CLIEventsTests: XCTestCase {
                        ["login", "--proxy", "proxy.example:8080", "--no-salesnav"])
     }
 
-    func testProxiedSlugsReadsAccountConfig() throws {
+    func testSavedProxiesScansEveryProfileDirectory() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("allman-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        func account(_ id: String, slug: String, config: String?) throws -> Account {
-            let dir = root.appendingPathComponent(id)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try #"{"urn":"urn:li:fsd_profile:\#(id)","profileSlug":"\#(slug)","name":null,"headline":null,"profileUrl":null,"imageUrl":null,"userType":null,"networkSize":null,"status":"authenticated","lastSyncAt":null}"#
-                .write(to: dir.appendingPathComponent("AUTH.json"), atomically: true, encoding: .utf8)
-            try config?.write(to: dir.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
-            return try XCTUnwrap(StoreReader(storeURL: root).discoverAccounts().first { $0.profileId == id })
+        func dir(_ id: String, config: String?) throws {
+            let url = root.appendingPathComponent(id)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try config?.write(to: url.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
         }
-        let proxied = try account("ACoAAPROXIED", slug: "casey-example", config: #"{"proxy":{"host":"proxy.example","port":8080}}"#)
-        let direct = try account("ACoAADIRECT", slug: "aj-sample", config: #"{"rateLimits":{}}"#)
-        let bare = try account("ACoAABARE", slug: "sam-example", config: nil)
-        XCTAssertEqual(AddAccountLogin.proxiedSlugs(in: [proxied, direct, bare]), ["casey-example"])
+        // No AUTH.json anywhere: the CLI counts these directories, so the app must too.
+        try dir("ACoAAPROXIED", config: #"{"proxy":{"host":"proxy.example","port":8080}}"#)
+        try dir("ACoAADIRECT", config: #"{"rateLimits":{}}"#)
+        try dir("ACoAABARE", config: nil)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("casey-example"), withDestinationURL: URL(fileURLWithPath: "ACoAAPROXIED"))
+        XCTAssertEqual(AddAccountLogin.savedProxies(in: root), ["ACoAAPROXIED": "proxy.example:8080"])
     }
 }

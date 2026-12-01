@@ -50,15 +50,22 @@ struct AllmanError: LocalizedError {
     /// they would otherwise read as an expired session or a retryable blip.
     /// Signing in again does not fix a proxy, and the CLI never falls back to a
     /// direct connection, so neither reaction is right.
+    ///
+    /// Only the line that ended the command counts. `listen` warns about the
+    /// proxy on every failed reconnect and stderr is kept for the life of the
+    /// process, so an old warning must not hide a later, real auth failure.
     var proxyProblem: String? {
-        if stderr.contains("NO_PROXY environment variable") {
+        let lines = stderr.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard let line = lines.last(where: { $0.hasPrefix("✗") }) ?? lines.last else { return nil }
+        if line.contains("NO_PROXY environment variable") {
             return "NO_PROXY excludes LinkedIn from this account's proxy, so nothing was sent. Remove that entry and try again."
         }
-        guard let range = stderr.range(of: "account proxy ") else { return nil }
-        let name = stderr[range.upperBound...].prefix { !$0.isWhitespace }
+        // The CLI's three proxy errors; other lines merely mention the proxy.
+        guard let range = line.range(of: "through the account proxy ") ?? line.range(of: "The account proxy ") else { return nil }
+        let name = line[range.upperBound...].prefix { !$0.isWhitespace }
         let proxy = name.isEmpty ? "The account proxy" : "Proxy \(name)"
-        if stderr.contains("rejected the credentials") { return "\(proxy) rejected its credentials." }
-        if stderr.contains("refused to connect") { return "\(proxy) refused the connection to LinkedIn." }
+        if line.contains("rejected the credentials") { return "\(proxy) rejected its credentials." }
+        if line.contains("refused to connect") { return "\(proxy) refused the connection to LinkedIn." }
         return "\(proxy) is unreachable."
     }
 

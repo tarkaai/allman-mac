@@ -38,19 +38,19 @@ final class CLIEventsTests: XCTestCase {
         XCTAssertFalse(AllmanError(command: "sync", exitCode: 1, stderr: "ECONNRESET").looksLikeAuthFailure)
     }
 
-    /// allman-cli 0.8.0's proxy errors, verbatim. They mention `allman login`
-    /// and the proxy's HTTP status, and must not read as auth or transient.
+    /// allman-cli 0.8.0's proxy errors, as printed (hosts are synthetic). They
+    /// mention `allman login` and the proxy's HTTP status, and must not read as
+    /// auth or transient.
     func testProxyFailuresAreNotAuthOrTransient() {
+        let refused = { (status: Int) in "✗ The account proxy proxy.example:8080 refused to connect to www.linkedin.com (HTTP \(status)) — this response most likely came from the proxy, not from LinkedIn, so check the proxy before re-logging in. Not retried over a direct connection. Check the proxy's allow-list, quota and status." }
         let cases: [(stderr: String, message: String)] = [
-            ("✗ Could not reach LinkedIn through the account proxy 127.0.0.1:9 (ECONNREFUSED). Not retried over a direct connection. Check the proxy, or change it with `allman login --proxy <host:port>`.",
+            ("✗ Could not reach LinkedIn through the account proxy 127.0.0.1:9 (ECONNREFUSED connect ECONNREFUSED 127.0.0.1:9). Not retried over a direct connection. Check the proxy, or change it with `allman login --proxy <host:port>` (remove it with `--no-proxy`).",
              "Proxy 127.0.0.1:9 is unreachable."),
-            ("✗ The account proxy proxy.example:8080 rejected the credentials (HTTP 407). Update them with `allman login --proxy <host:port:user:pass>`.",
+            ("✗ The account proxy proxy.example:8080 rejected the credentials (HTTP 407). Not retried over a direct connection. Update them with `allman login --proxy <host:port:user:pass>`.",
              "Proxy proxy.example:8080 rejected its credentials."),
-            ("✗ The account proxy proxy.example:8080 refused to connect to www.linkedin.com (HTTP 401) — the request never reached LinkedIn.",
-             "Proxy proxy.example:8080 refused the connection to LinkedIn."),
-            ("✗ The account proxy proxy.example:8080 refused to connect to www.linkedin.com (HTTP 502) — the request never reached LinkedIn.",
-             "Proxy proxy.example:8080 refused the connection to LinkedIn."),
-            ("✗ The NO_PROXY environment variable (\".linkedin.com\") exempts www.linkedin.com from proxying, which would send this request directly. Request not sent.",
+            (refused(401), "Proxy proxy.example:8080 refused the connection to LinkedIn."),
+            (refused(502), "Proxy proxy.example:8080 refused the connection to LinkedIn."),
+            ("✗ The NO_PROXY environment variable (\".linkedin.com\") exempts www.linkedin.com from proxying, which would send this account's traffic around its proxy proxy.example:8080. Request not sent. Unset NO_PROXY / no_proxy (or remove that entry) and try again.",
              "NO_PROXY excludes LinkedIn from this account's proxy, so nothing was sent. Remove that entry and try again."),
         ]
         for c in cases {
@@ -60,6 +60,22 @@ final class CLIEventsTests: XCTestCase {
             XCTAssertFalse(err.looksLikeAuthFailure, c.stderr)
             XCTAssertFalse(err.isTransient, c.stderr)
         }
+    }
+
+    /// `listen` warns about the proxy on each failed reconnect; a later auth
+    /// failure in the same process must still read as one.
+    func testAnOldProxyWarningDoesNotHideALaterAuthFailure() {
+        let err = AllmanError(command: "listen", exitCode: 1, stderr: """
+        ⚠ Could not reach LinkedIn through the account proxy 127.0.0.1:9 (ETIMEDOUT). Not retried over a direct connection.
+        ✗ LinkedIn session expired. Run `allman login` to re-authenticate.
+        """)
+        XCTAssertNil(err.proxyProblem)
+        XCTAssertTrue(err.looksLikeAuthFailure)
+    }
+
+    /// Lines that only mention the proxy are not proxy failures.
+    func testMentionsOfTheProxyAreNotProxyProblems() {
+        XCTAssertNil(AllmanError(command: "login", exitCode: 1, stderr: "Browser is using the account proxy proxy.example:8080.\n✗ Login failed: timed out").proxyProblem)
     }
 
     func testOrdinaryFailuresAreNotProxyProblems() {

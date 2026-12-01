@@ -300,7 +300,7 @@ final class SyncEngine {
                     self.markNeedsLogin(reason: "LinkedIn session expired")
                     return
                 }
-                let detail = stderr.split(separator: "\n").last.map(String.init)?.trimmingCharacters(in: .whitespaces)
+                let detail = err.proxyProblem ?? stderr.split(separator: "\n").last.map(String.init)?.trimmingCharacters(in: .whitespaces)
                 self.log.addCoalescing(ActivityItem(.warning, "Live connection dropped", detail: detail?.isEmpty == false ? String(detail!.prefix(140)) : nil))
                 self.scheduleReconnect()
             }

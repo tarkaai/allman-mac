@@ -18,6 +18,7 @@ struct AllmanError: LocalizedError {
     var friendlyMessage: String {
         let lines = stderr.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if isGitLock { return "The store was busy (another allman command was writing). Please try again." }
+        if let proxy = proxyProblem { return proxy }
         if looksLikeAuthFailure { return "LinkedIn session expired. Sign in again from the menu bar." }
         if let rate = lines.first(where: { $0.lowercased().contains("rate limit") || $0.contains("429") }) { return String(rate.prefix(140)) }
         // Prefer the CLI's own "✗ …" error line, else the last non-noise line.
@@ -39,11 +40,31 @@ struct AllmanError: LocalizedError {
     /// Worth an automatic retry: store contention or a flaky network hop.
     var isTransient: Bool {
         if isGitLock { return true }
+        if proxyProblem != nil { return false }
         let s = stderr.lowercased()
         return s.contains("econnreset") || s.contains("etimedout") || s.contains("socket hang up") || s.contains("http 429") || s.contains("http 5")
     }
+    /// The account's proxy failed (allman-cli 0.8.0+), in one short line. Checked
+    /// before the auth and transient matches: the CLI's proxy errors mention
+    /// `allman login --proxy` and the proxy's HTTP status (401, 407, 502…), so
+    /// they would otherwise read as an expired session or a retryable blip.
+    /// Signing in again does not fix a proxy, and the CLI never falls back to a
+    /// direct connection, so neither reaction is right.
+    var proxyProblem: String? {
+        if stderr.contains("NO_PROXY environment variable") {
+            return "NO_PROXY excludes LinkedIn from this account's proxy, so nothing was sent. Remove that entry and try again."
+        }
+        guard let range = stderr.range(of: "account proxy ") else { return nil }
+        let name = stderr[range.upperBound...].prefix { !$0.isWhitespace }
+        let proxy = name.isEmpty ? "The account proxy" : "Proxy \(name)"
+        if stderr.contains("rejected the credentials") { return "\(proxy) rejected its credentials." }
+        if stderr.contains("refused to connect") { return "\(proxy) refused the connection to LinkedIn." }
+        return "\(proxy) is unreachable."
+    }
+
     /// The CLI's wording when cookies are gone or stale.
     var looksLikeAuthFailure: Bool {
+        if proxyProblem != nil { return false }
         let s = stderr.lowercased()
         return s.contains("allman login") || s.contains("not authenticated") || s.contains("session expired") || s.contains("401")
     }

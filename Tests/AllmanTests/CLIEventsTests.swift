@@ -37,4 +37,34 @@ final class CLIEventsTests: XCTestCase {
         XCTAssertTrue(AllmanError(command: "sync", exitCode: 1, stderr: "LinkedIn session expired. Run `allman login` to re-authenticate.").looksLikeAuthFailure)
         XCTAssertFalse(AllmanError(command: "sync", exitCode: 1, stderr: "ECONNRESET").looksLikeAuthFailure)
     }
+
+    /// allman-cli 0.8.0's proxy errors, verbatim. They mention `allman login`
+    /// and the proxy's HTTP status, and must not read as auth or transient.
+    func testProxyFailuresAreNotAuthOrTransient() {
+        let cases: [(stderr: String, message: String)] = [
+            ("✗ Could not reach LinkedIn through the account proxy 127.0.0.1:9 (ECONNREFUSED). Not retried over a direct connection. Check the proxy, or change it with `allman login --proxy <host:port>`.",
+             "Proxy 127.0.0.1:9 is unreachable."),
+            ("✗ The account proxy proxy.example:8080 rejected the credentials (HTTP 407). Update them with `allman login --proxy <host:port:user:pass>`.",
+             "Proxy proxy.example:8080 rejected its credentials."),
+            ("✗ The account proxy proxy.example:8080 refused to connect to www.linkedin.com (HTTP 401) — the request never reached LinkedIn.",
+             "Proxy proxy.example:8080 refused the connection to LinkedIn."),
+            ("✗ The account proxy proxy.example:8080 refused to connect to www.linkedin.com (HTTP 502) — the request never reached LinkedIn.",
+             "Proxy proxy.example:8080 refused the connection to LinkedIn."),
+            ("✗ The NO_PROXY environment variable (\".linkedin.com\") exempts www.linkedin.com from proxying, which would send this request directly. Request not sent.",
+             "NO_PROXY excludes LinkedIn from this account's proxy, so nothing was sent. Remove that entry and try again."),
+        ]
+        for c in cases {
+            let err = AllmanError(command: "listen", exitCode: 1, stderr: c.stderr)
+            XCTAssertEqual(err.proxyProblem, c.message)
+            XCTAssertEqual(err.friendlyMessage, c.message)
+            XCTAssertFalse(err.looksLikeAuthFailure, c.stderr)
+            XCTAssertFalse(err.isTransient, c.stderr)
+        }
+    }
+
+    func testOrdinaryFailuresAreNotProxyProblems() {
+        XCTAssertNil(AllmanError(command: "sync", exitCode: 1, stderr: "LinkedIn session expired. Run `allman login` to re-authenticate.").proxyProblem)
+        XCTAssertNil(AllmanError(command: "sync", exitCode: 1, stderr: "HTTP 502 from LinkedIn").proxyProblem)
+        XCTAssertTrue(AllmanError(command: "sync", exitCode: 1, stderr: "HTTP 502 from LinkedIn").isTransient)
+    }
 }

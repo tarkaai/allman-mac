@@ -83,4 +83,30 @@ final class CLIEventsTests: XCTestCase {
         XCTAssertNil(AllmanError(command: "sync", exitCode: 1, stderr: "HTTP 502 from LinkedIn").proxyProblem)
         XCTAssertTrue(AllmanError(command: "sync", exitCode: 1, stderr: "HTTP 502 from LinkedIn").isTransient)
     }
+
+    func testAddAccountAlwaysStatesTheProxyChoiceWhenTheStoreHasAProxy() {
+        // No proxied account: unchanged, and valid for CLIs older than 0.8.0.
+        XCTAssertEqual(AddAccountLogin.arguments(proxy: nil, captureSalesNav: true, storeHasProxiedAccount: false), ["login"])
+        XCTAssertEqual(AddAccountLogin.arguments(proxy: "  ", captureSalesNav: false, storeHasProxiedAccount: false), ["login", "--no-salesnav"])
+        // A proxied account exists: never a bare login.
+        XCTAssertEqual(AddAccountLogin.arguments(proxy: nil, captureSalesNav: true, storeHasProxiedAccount: true), ["login", "--no-proxy"])
+        XCTAssertEqual(AddAccountLogin.arguments(proxy: " proxy.example:8080 ", captureSalesNav: false, storeHasProxiedAccount: true),
+                       ["login", "--proxy", "proxy.example:8080", "--no-salesnav"])
+    }
+
+    func testSavedProxiesScansEveryProfileDirectory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("allman-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        func dir(_ id: String, config: String?) throws {
+            let url = root.appendingPathComponent(id)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try config?.write(to: url.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+        }
+        // No AUTH.json anywhere: the CLI counts these directories, so the app must too.
+        try dir("ACoAAPROXIED", config: #"{"proxy":{"host":"proxy.example","port":8080}}"#)
+        try dir("ACoAADIRECT", config: #"{"rateLimits":{}}"#)
+        try dir("ACoAABARE", config: nil)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("casey-example"), withDestinationURL: URL(fileURLWithPath: "ACoAAPROXIED"))
+        XCTAssertEqual(AddAccountLogin.savedProxies(in: root), ["ACoAAPROXIED": "proxy.example:8080"])
+    }
 }
